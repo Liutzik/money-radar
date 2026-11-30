@@ -97,6 +97,12 @@ def feed(min_usd, game_id=None, limit=100):
     return data.get("bets") or []
 
 
+def player_bets(site, username):
+    """Bet keys of one partnered streamer's latest bets and biggest wins/losses, used only to delete them."""
+    data = get(f"/casino/player/{urllib.parse.quote(username)}?{q(site=site)}") or {}
+    return {b["betKey"] for k in ("recentBets", "bigWins", "bigLosses") for b in data.get(k) or [] if b.get("betKey")}
+
+
 def streamers():
     """Partnered streamer accounts (Stake affiliates), used only to leave their bets out."""
     data = get("/casino/streamers") or {}

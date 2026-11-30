@@ -56,14 +56,36 @@ def refresh_catalog(db, now, force=False):
     return len(games)
 
 
-def refresh_affiliates(db, now, force=False):
+def refresh_affiliates(db, now, force=False, cfg=None):
     """Partnered streamers play on Stake's money; remember their accounts only as hashes."""
     if not force and not due(db, "affiliates_at", AFFILIATES_EVERY, now):
         return None
-    hashes = sorted({store.account_hash(s["site"], s["username"]) for s in sc.streamers() if s.get("username")})
+    streamers = [s for s in sc.streamers() if s.get("username")]
+    hashes = sorted({store.account_hash(s["site"], s["username"]) for s in streamers})
     store.meta_set(db, "affiliates", hashes)
     store.meta_set(db, "affiliates_at", now)
+    sweep_affiliate_bets(db, streamers, cfg)
     return hashes
+
+
+def sweep_affiliate_bets(db, streamers, cfg):
+    """Delete stored bets that turn out to be a partnered streamer's (not in keep_affiliates).
+
+    Stored bets carry no player, so only the bets stakecruncher still lists on each streamer's
+    page (their last ~100, biggest wins and losses) can be matched; older ones stay.
+    """
+    if not cfg or not cfg.get("exclude_affiliates", True):
+        return 0
+    kept = kept_affiliates(cfg)
+    gone = 0
+    for s in streamers:
+        if store.account_hash(s["site"], s["username"]) in kept:
+            continue
+        keys = sc.player_bets(s["site"], s["username"])
+        if keys:
+            gone += db.execute(f"DELETE FROM bets WHERE bet_key IN ({','.join('?' * len(keys))})", sorted(keys)).rowcount
+    db.commit()
+    return gone
 
 
 def refresh_releases(db, now, force=False):
@@ -355,8 +377,8 @@ def sweep(db, cfg, now):
     return out
 
 
-def refresh_all(db, now, force=False):
+def refresh_all(db, now, force=False, cfg=None):
     refresh_catalog(db, now, force)
-    refresh_affiliates(db, now, force)
+    refresh_affiliates(db, now, force, cfg)
     refresh_releases(db, now, force)
     return time.time()

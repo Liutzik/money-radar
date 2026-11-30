@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE))
 import alerts  # noqa: E402
 import collect  # noqa: E402
 import predict  # noqa: E402
+import sc  # noqa: E402
 import store  # noqa: E402
 
 DB = HERE / "data" / "radar.db"
@@ -57,7 +58,7 @@ def log(msg):
 def cmd_collect(cfg, db):
     now = int(time.time())
     log(f"catalog: {collect.refresh_catalog(db, now)} engine games")
-    collect.refresh_affiliates(db, now)
+    collect.refresh_affiliates(db, now, cfg=cfg)
     log(f"releases: {collect.refresh_releases(db, now, force=True)} recent releases read")
     log(f"release dates: {collect.scan_release_dates(db, cfg, now, budget=4000)} games looked up")
     log(f"backfill: {len(collect.backfill(db, cfg, now))} counted bets from recent releases")
@@ -131,13 +132,21 @@ def cmd_watch(cfg, db, minutes=None):
     db.commit()
     if junk:
         log(f"dropped {junk} stored bets on games that aren't Stake Engine")
+    # keep_affiliates changed (11-30: DeepPockets6 taken out again): look up the streamers now and
+    # delete the stored bets of theirs that can still be matched, instead of waiting a day.
+    kept = sorted(k.lower() for k in cfg.get("keep_affiliates", []))
+    if store.meta_get(db, "kept_affiliates_seen") != kept:
+        streamers = [s for s in sc.streamers() if s.get("username")]
+        if streamers:
+            log(f"keep_affiliates changed: dropped {collect.sweep_affiliate_bets(db, streamers, cfg)} stored partnered-streamer bets")
+            store.meta_set(db, "kept_affiliates_seen", kept)
     hooks = ", ".join(f"{c} {'on' if cfg[f'discord_{c}_webhook'] else 'OFF'}" for c in ("whales", "bets"))
     log(f"watching every {cfg['poll_seconds']}s; Discord {hooks}")
     last_report = 0
     while not stop_at or time.time() < stop_at:
         now = int(time.time())
         try:
-            collect.refresh_all(db, now)
+            collect.refresh_all(db, now, cfg=cfg)
             rows = collect.poll(db, cfg, now)  # alerts first, slow catch-up work after
             if rows:
                 log(f"{len(rows)} new counted bets")
